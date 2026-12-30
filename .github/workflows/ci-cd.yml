@@ -159,9 +159,9 @@ jobs:
           PSQL_URL="${TEST_DATABASE_URL%%\?*}"
           psql "$PSQL_URL" -v ON_ERROR_STOP=1 -f prisma/sql/0001_postgresql_invariants.sql
 
-      - name: Ejecutar pruebas de integración (auth + agenda sin solapamientos)
+      - name: Ejecutar pruebas de integración (auth, agenda e invariantes clínicas/caja)
         working-directory: backend
-        run: npx jest test/auth-agenda.integration.spec.ts --runInBand
+        run: npx jest test/auth-agenda.integration.spec.ts test/clinical-caja-invariants.integration.spec.ts --runInBand
 
   # ==========================================================================
   # Etapa 4: Validación Docker Compose y Construcción de Imágenes inmutables
