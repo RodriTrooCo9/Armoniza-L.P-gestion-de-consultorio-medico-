@@ -1,0 +1,32 @@
+# Dependencias
+node_modules/
+.pnp
+.pnp.js
+
+# Builds
+backend/dist/
+frontend/.next/
+frontend/out/
+
+# Variables de entorno (NUNCA subir secretos reales)
+.env
+.env.local
+.env.*.local
+backend/.env
+frontend/.env
+
+# Logs y cobertura
+*.log
+npm-debug.log*
+coverage/
+*.tsbuildinfo
+
+# Reportes de pruebas E2E / Seguridad
+playwright-report/
+test-results/
+qa/zap/reports/
+
+# Archivos adjuntos locales y datos temporales
+uploads/
+tmp/
+.DS_Store
