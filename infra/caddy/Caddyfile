@@ -1,0 +1,23 @@
+# Proxy inverso Caddy — Consultorio Dental y Médico (Bolivia)
+# En producción reemplazar :80 por el dominio real (ej. consultorio.tudominio.bo)
+# para habilitar HTTPS automático con Let's Encrypt.
+
+:80 {
+	encode gzip zstd
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	@api path /api/*
+	handle @api {
+		reverse_proxy backend:3001
+	}
+
+	handle {
+		reverse_proxy frontend:3000
+	}
+}
