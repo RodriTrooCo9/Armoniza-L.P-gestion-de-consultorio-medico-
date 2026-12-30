@@ -2,6 +2,12 @@
 
 Todos los cambios notables del proyecto se registran siguiendo **Semantic Versioning** y **GitFlow**.
 
+## [1.0.1] — Hotfix CI/CD (GitHub Actions)
+
+- **`hotfix/v1.0.1`**:
+  - Inyectar `DATABASE_URL` ficticia en el paso `npx prisma validate` de `lint-and-unit`.
+  - Limpiar el parámetro `?schema=public` de `TEST_DATABASE_URL` antes de invocar `psql` (libpq) al aplicar `0001_postgresql_invariants.sql` en `integration-postgres`.
+
 ## [1.0.0] — Release Inicial de Producción (Fases 1–8)
 
 ### Hitos integrados en `develop` (tags por fase)
