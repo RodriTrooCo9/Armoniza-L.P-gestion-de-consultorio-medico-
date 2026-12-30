@@ -191,8 +191,8 @@ jobs:
       - name: Definir nombres de imagen en minúsculas
         id: meta
         run: |
-          REPO_LOWER="$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
-          REF_SAFE="$(echo "${GITHUB_REF_NAME}" | tr '/' '-' | tr '[:upper:]' '[:lower:]')"
+          REPO_LOWER="$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[-.]+$//; s/[-.]+\//\//g')"
+          REF_SAFE="$(echo "${GITHUB_REF_NAME}" | tr '/' '-' | tr '[:upper:]' '[:lower:]' | sed -E 's/^[^a-z0-9]+//; s/[^a-z0-9._-]+/-/g; s/[-.]+$//')"
           echo "repo=${REPO_LOWER}" >> "$GITHUB_OUTPUT"
           echo "sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
           echo "ref_safe=${REF_SAFE}" >> "$GITHUB_OUTPUT"

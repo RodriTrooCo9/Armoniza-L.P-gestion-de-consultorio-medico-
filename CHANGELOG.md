@@ -2,6 +2,11 @@
 
 Todos los cambios notables del proyecto se registran siguiendo **Semantic Versioning** y **GitFlow**.
 
+## [1.0.2] — Hotfix OCI Tag GHCR (GitHub Actions)
+
+- **`hotfix/v1.0.2`**:
+  - Sanitizar el nombre de repositorio en minúsculas para cumplir el formato OCI de Docker/GHCR (eliminando guion final en `armoniza-l.p-gestion-de-consultorio-medico-`).
+
 ## [1.0.1] — Hotfix CI/CD (GitHub Actions)
 
 - **`hotfix/v1.0.1`**:
