@@ -10,6 +10,7 @@ import { APP_GUARD, Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import {
+  BudgetStatus,
   DentitionType,
   Role,
   ToothSurface,
@@ -20,6 +21,8 @@ import request = require('supertest');
 import { PermissionsGuard, RolesGuard } from '../../platform/auth/rbac.guards';
 import { PUBLIC_ROUTE } from '../../platform/http/public-route';
 import { AuditoriaService } from '../auditoria/auditoria.module';
+import { CajaService } from '../caja/caja.module';
+import { BudgetResponseDto, CreateBudgetDto } from '../caja/dto/caja.dto';
 import { PacientesService } from '../pacientes/pacientes.module';
 import { OdontologiaController } from './odontologia.controller';
 import {
@@ -266,6 +269,7 @@ describe('Odontologia HTTP + RBAC + Observación Usuario Final (Fase 6)', () => 
   let repo: InMemoryOdontologiaHttpRepository;
   let pacientesMock: { requireActive: jest.Mock };
   let auditMock: { registrarAccesoClinico: jest.Mock; registrarEvento: jest.Mock };
+  let cajaMock: { createBudget: jest.Mock };
 
   const api = () => request(app.getHttpServer());
   const asRole = (req: request.Test, role: Role) => req.set('x-test-role', role);
@@ -280,6 +284,52 @@ describe('Odontologia HTTP + RBAC + Observación Usuario Final (Fase 6)', () => 
       registrarAccesoClinico: jest.fn().mockResolvedValue(undefined),
       registrarEvento: jest.fn().mockResolvedValue(undefined),
     };
+    cajaMock = {
+      createBudget: jest.fn().mockImplementation(
+        async (
+          actor: { id: string; role: Role },
+          dto: CreateBudgetDto,
+        ): Promise<BudgetResponseDto> => {
+          const now = new Date();
+          const budgetId = randomUUID();
+          const subtotalCentavos = dto.items.reduce(
+            (acc, item) => acc + Math.round(item.unitPriceBob * 100) * item.quantity,
+            0,
+          );
+          const discountCentavos = Math.round((dto.discountBob ?? 0) * 100);
+          const totalCentavos = subtotalCentavos - discountCentavos;
+          const fmt = (c: number) => `${Math.floor(c / 100)}.${String(c % 100).padStart(2, '0')}`;
+          return {
+            id: budgetId,
+            patientId: dto.patientId,
+            treatmentPlanId: dto.treatmentPlanId ?? null,
+            status: dto.asDraft ? BudgetStatus.BORRADOR : BudgetStatus.APROBADO,
+            currency: 'BOB',
+            subtotalBob: fmt(subtotalCentavos),
+            discountBob: fmt(discountCentavos),
+            totalBob: fmt(totalCentavos),
+            paidTotalBob: '0.00',
+            balanceBob: fmt(totalCentavos),
+            createdById: actor.id,
+            createdAt: now,
+            updatedAt: now,
+            items: dto.items.map((item) => {
+              const unit = Math.round(item.unitPriceBob * 100);
+              return {
+                id: randomUUID(),
+                budgetId,
+                treatmentPlanItemId: item.treatmentPlanItemId ?? null,
+                description: item.description,
+                quantity: item.quantity,
+                unitPriceBob: fmt(unit),
+                totalBob: fmt(unit * item.quantity),
+              };
+            }),
+            payments: [],
+          };
+        },
+      ),
+    };
 
     const moduleRef = await Test.createTestingModule({
       controllers: [OdontologiaController],
@@ -288,6 +338,7 @@ describe('Odontologia HTTP + RBAC + Observación Usuario Final (Fase 6)', () => 
         { provide: OdontologiaRepository, useValue: repo },
         { provide: PacientesService, useValue: pacientesMock },
         { provide: AuditoriaService, useValue: auditMock },
+        { provide: CajaService, useValue: cajaMock },
         { provide: APP_GUARD, useClass: TestStaffAuthGuard },
         { provide: APP_GUARD, useClass: RolesGuard },
         { provide: APP_GUARD, useClass: PermissionsGuard },
@@ -309,6 +360,7 @@ describe('Odontologia HTTP + RBAC + Observación Usuario Final (Fase 6)', () => 
   beforeEach(() => {
     auditMock.registrarAccesoClinico.mockClear();
     auditMock.registrarEvento.mockClear();
+    cajaMock.createBudget.mockClear();
   });
 
   afterAll(async () => {
@@ -569,5 +621,111 @@ describe('Odontologia HTTP + RBAC + Observación Usuario Final (Fase 6)', () => 
 
     expect(patchRes.body.status).toBe('COMPLETADO');
     expect(patchRes.body.items[0].status).toBe('COMPLETADO');
+  });
+
+  it('POST /planes/:planId/presupuesto aplica RBAC (ODONTOLOGO/ADMIN 201, MEDICO/RECEPCION 403) y valida itemIds/cancelados (400)', async () => {
+    const planRes = await asRole(
+      api().post(`/api/v1/odontologia/paciente/${patientId}/planes`),
+      Role.ODONTOLOGO,
+    )
+      .send({
+        title: 'Plan presupuestable ficticio',
+        items: [
+          {
+            toothCode: '16',
+            surface: ToothSurface.OCLUSAL_INCISAL,
+            procedureName: 'Obturación resina compuesta',
+            estimatedPriceBob: 220,
+          },
+          {
+            toothCode: '26',
+            surface: ToothSurface.PIEZA_COMPLETA,
+            procedureName: 'Corona porcelana',
+            estimatedPriceBob: 880,
+          },
+          {
+            toothCode: '46',
+            procedureName: 'Extracción tercer molar',
+            estimatedPriceBob: 300,
+          },
+        ],
+      })
+      .expect(201);
+
+    const planId: string = planRes.body.id;
+    const [item1, item2, item3] = planRes.body.items as Array<{ id: string }>;
+
+    // Cancelar item3 para probar exclusión y error 400 al seleccionarlo explícitamente
+    await asRole(
+      api().patch(`/api/v1/odontologia/planes/${planId}/items/${item3.id}/estado`),
+      Role.ODONTOLOGO,
+    )
+      .send({ status: TreatmentPlanItemStatus.CANCELADO })
+      .expect(200);
+
+    // MEDICO y RECEPCION bloqueados con 403
+    await asRole(
+      api().post(`/api/v1/odontologia/planes/${planId}/presupuesto`),
+      Role.MEDICO,
+    )
+      .send({})
+      .expect(403);
+
+    await asRole(
+      api().post(`/api/v1/odontologia/planes/${planId}/presupuesto`),
+      Role.RECEPCION,
+    )
+      .send({})
+      .expect(403);
+
+    // ODONTOLOGO genera presupuesto con todos los ítems elegibles (item1 + item2) => 201
+    const odontoBudget = await asRole(
+      api().post(`/api/v1/odontologia/planes/${planId}/presupuesto`),
+      Role.ODONTOLOGO,
+    )
+      .send({ discountBob: 100 })
+      .expect(201);
+
+    expect(odontoBudget.body.treatmentPlanId).toBe(planId);
+    expect(odontoBudget.body.currency).toBe('BOB');
+    expect(odontoBudget.body.subtotalBob).toBe('1100.00');
+    expect(odontoBudget.body.discountBob).toBe('100.00');
+    expect(odontoBudget.body.totalBob).toBe('1000.00');
+    expect(odontoBudget.body.items).toHaveLength(2);
+    expect(auditMock.registrarEvento).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'TREATMENT_PLAN_BUDGET_GENERATED',
+        resourceId: planId,
+      }),
+    );
+
+    // ADMIN genera presupuesto borrador para un subconjunto (solo item1) => 201
+    const adminSubsetBudget = await asRole(
+      api().post(`/api/v1/odontologia/planes/${planId}/presupuesto`),
+      Role.ADMIN,
+    )
+      .send({ itemIds: [item1.id], asDraft: true })
+      .expect(201);
+
+    expect(adminSubsetBudget.body.status).toBe(BudgetStatus.BORRADOR);
+    expect(adminSubsetBudget.body.items).toHaveLength(1);
+    expect(adminSubsetBudget.body.items[0].treatmentPlanItemId).toBe(item1.id);
+    expect(adminSubsetBudget.body.totalBob).toBe('220.00');
+
+    // Selección de ítem CANCELADO => 400
+    await asRole(
+      api().post(`/api/v1/odontologia/planes/${planId}/presupuesto`),
+      Role.ODONTOLOGO,
+    )
+      .send({ itemIds: [item3.id] })
+      .expect(400);
+
+    // Selección de ítem ajeno al plan => 400
+    await asRole(
+      api().post(`/api/v1/odontologia/planes/${planId}/presupuesto`),
+      Role.ODONTOLOGO,
+    )
+      .send({ itemIds: ['30000000-0000-4000-8000-000000000777'] })
+      .expect(400);
   });
 });

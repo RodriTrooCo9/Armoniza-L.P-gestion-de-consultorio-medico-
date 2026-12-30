@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBody,
   ApiCreatedResponse,
   ApiOkResponse,
   ApiOperation,
@@ -21,11 +22,13 @@ import { Request } from 'express';
 import { Permission } from '../../platform/auth/permissions';
 import { RequirePermissions, Roles } from '../../platform/auth/rbac.decorators';
 import { PublicRoute } from '../../platform/http/public-route';
+import { BudgetResponseDto } from '../caja/dto/caja.dto';
 import {
   CreateObservationLinkDto,
   CreateOdontogramVersionDto,
   CreateTreatmentPlanDto,
   EndUserObservationResponseDto,
+  GenerateBudgetFromPlanDto,
   ObservationLinkResponseDto,
   OdontogramCurrentResponseDto,
   TreatmentPlanResponseDto,
@@ -199,6 +202,29 @@ export class OdontologiaController {
       req.user,
       planId,
       itemId,
+      dto,
+      extractContext(req),
+    );
+  }
+
+  @Post('planes/:planId/presupuesto')
+  @ApiBearerAuth()
+  @Roles(Role.ADMIN, Role.ODONTOLOGO)
+  @RequirePermissions(Permission.TREATMENT_PLAN_WRITE, Permission.CAJA_WRITE)
+  @ApiOperation({
+    summary:
+      'Genera un presupuesto en Caja (BOB) a partir de los ítems elegibles de un plan de tratamiento (RF-20 / CU-05)',
+  })
+  @ApiBody({ type: GenerateBudgetFromPlanDto })
+  @ApiCreatedResponse({ type: BudgetResponseDto })
+  generateBudgetFromTreatmentPlan(
+    @Req() req: AuthenticatedRequest,
+    @Param('planId') planId: string,
+    @Body() dto: GenerateBudgetFromPlanDto,
+  ) {
+    return this.service.generateBudgetFromTreatmentPlan(
+      req.user,
+      planId,
       dto,
       extractContext(req),
     );

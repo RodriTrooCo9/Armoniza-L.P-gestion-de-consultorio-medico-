@@ -15,7 +15,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { Request } from 'express';
 import { PUBLIC_ROUTE, PublicRoute } from '../../platform/http/public-route';
@@ -23,6 +23,11 @@ import { PrismaModule } from '../../platform/prisma/prisma.module';
 import { AuditoriaModule } from '../auditoria/auditoria.module';
 import { AuthRepository } from './auth.repository';
 import { AuthService, StaffSession } from './auth.service';
+import {
+  ChangePasswordSwaggerDto,
+  LoginSwaggerDto,
+  RefreshTokenSwaggerDto,
+} from './dto/auth.dto';
 import { UsersController } from './users.controller';
 import { UsersRepository } from './users.repository';
 import { UsersService } from './users.service';
@@ -65,6 +70,7 @@ export class AuthController {
   @PublicRoute()
   @UseGuards(ThrottlerGuard)
   @ApiOperation({ summary: 'Inicia sesión con email y contraseña Argon2id' })
+  @ApiBody({ type: LoginSwaggerDto })
   login(@Body('email') email: unknown, @Body('password') password: unknown) {
     return this.auth.login(email, password);
   }
@@ -75,6 +81,7 @@ export class AuthController {
   @PublicRoute()
   @UseGuards(ThrottlerGuard)
   @ApiOperation({ summary: 'Rota refresh token de un solo uso y emite nuevo par de tokens' })
+  @ApiBody({ type: RefreshTokenSwaggerDto })
   refresh(@Body('refreshToken') token: unknown) {
     return this.auth.refresh(token);
   }
@@ -91,6 +98,7 @@ export class AuthController {
   @HttpCode(204)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Cambia la contraseña propia y revoca sesiones previas' })
+  @ApiBody({ type: ChangePasswordSwaggerDto })
   changePassword(
     @Req() request: AuthenticatedRequest,
     @Body('currentPassword') current: unknown,
