@@ -14,7 +14,8 @@
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "prisma:migrate:dev": "prisma migrate dev",
-    "auth:provision-admin": "ts-node src/modules/auth-usuarios/provision-admin.ts"
+    "auth:provision-admin": "ts-node src/modules/auth-usuarios/provision-admin.ts",
+    "db:seed:dev": "ts-node prisma/seed.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",

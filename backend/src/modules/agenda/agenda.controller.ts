@@ -12,7 +12,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { Permission } from '../../platform/auth/permissions';
 import { RequirePermissions, Roles } from '../../platform/auth/rbac.decorators';
@@ -144,6 +144,51 @@ export class AgendaController {
   @Post('citas')
   @RequirePermissions(Permission.AGENDA_WRITE)
   @ApiOperation({ summary: 'Agenda una cita validando anti-solapamiento de profesional y sillón/consultorio' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['patientId', 'professionalId', 'resourceId', 'startsAt', 'endsAt'],
+      properties: {
+        patientId: {
+          type: 'string',
+          format: 'uuid',
+          description: 'UUID del paciente activo',
+          example: '11111111-1111-4111-8111-111111111111',
+        },
+        professionalId: {
+          type: 'string',
+          format: 'uuid',
+          description: 'UUID del profesional activo (ODONTOLOGO o MEDICO)',
+          example: '22222222-2222-4222-8222-222222222222',
+        },
+        resourceId: {
+          type: 'string',
+          format: 'uuid',
+          description: 'UUID del sillón odontológico o consultorio médico activo',
+          example: '33333333-3333-4333-8333-333333333333',
+        },
+        startsAt: {
+          type: 'string',
+          format: 'date-time',
+          description: 'Fecha y hora de inicio en ISO-8601 con zona horaria (America/La_Paz o UTC)',
+          example: '2026-06-15T09:00:00-04:00',
+        },
+        endsAt: {
+          type: 'string',
+          format: 'date-time',
+          description: 'Fecha y hora de fin en ISO-8601 con zona horaria (posterior a startsAt)',
+          example: '2026-06-15T09:30:00-04:00',
+        },
+        adminReason: {
+          type: 'string',
+          nullable: true,
+          maxLength: 250,
+          description: 'Motivo administrativo u operativo opcional (sin datos clínicos)',
+          example: 'Control semestral odontológico',
+        },
+      },
+    },
+  })
   agendar(@Req() request: StaffRequest, @Body() body: unknown) {
     return this.agenda.agendar(request.user, body, requestContext(request));
   }
@@ -162,6 +207,21 @@ export class AgendaController {
   @Patch('citas/:id/cancelacion')
   @RequirePermissions(Permission.AGENDA_WRITE)
   @ApiOperation({ summary: 'Cancela una cita programada o confirmada con motivo obligatorio' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['reason'],
+      properties: {
+        reason: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 300,
+          description: 'Motivo obligatorio de cancelación de la cita',
+          example: 'Paciente solicitó reprogramar por viaje laboral',
+        },
+      },
+    },
+  })
   cancelar(@Req() request: StaffRequest, @Param('id') id: string, @Body() body: unknown) {
     return this.agenda.cancelar(request.user, id, body, requestContext(request));
   }
@@ -169,6 +229,38 @@ export class AgendaController {
   @Patch('citas/:id/reprogramacion')
   @RequirePermissions(Permission.AGENDA_WRITE)
   @ApiOperation({ summary: 'Reprograma una cita validando disponibilidad del profesional y recurso' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['professionalId', 'resourceId', 'startsAt', 'endsAt'],
+      properties: {
+        professionalId: {
+          type: 'string',
+          format: 'uuid',
+          description: 'UUID del profesional activo asignado a la cita',
+          example: '22222222-2222-4222-8222-222222222222',
+        },
+        resourceId: {
+          type: 'string',
+          format: 'uuid',
+          description: 'UUID del sillón o consultorio activo asignado',
+          example: '33333333-3333-4333-8333-333333333333',
+        },
+        startsAt: {
+          type: 'string',
+          format: 'date-time',
+          description: 'Nueva fecha y hora de inicio en ISO-8601 con zona horaria',
+          example: '2026-06-16T10:00:00-04:00',
+        },
+        endsAt: {
+          type: 'string',
+          format: 'date-time',
+          description: 'Nueva fecha y hora de fin en ISO-8601 con zona horaria (posterior a startsAt)',
+          example: '2026-06-16T10:30:00-04:00',
+        },
+      },
+    },
+  })
   reprogramar(@Req() request: StaffRequest, @Param('id') id: string, @Body() body: unknown) {
     return this.agenda.reprogramar(request.user, id, body, requestContext(request));
   }

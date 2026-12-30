@@ -10,6 +10,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsInt,
   IsNumber,
@@ -226,6 +227,42 @@ export class UpdateTreatmentPlanItemStatusDto {
   })
   @IsEnum(TreatmentPlanItemStatus)
   status: TreatmentPlanItemStatus;
+}
+
+export class GenerateBudgetFromPlanDto {
+  @ApiPropertyOptional({
+    type: [String],
+    format: 'uuid',
+    description:
+      'UUIDs opcionales de ítems específicos del plan a presupuestar; si se omite se incluyen todos los ítems en estado PROPUESTO o EN_PROCESO',
+    example: ['11111111-1111-4111-8111-111111111111'],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @IsUUID(undefined, { each: true })
+  itemIds?: string[];
+
+  @ApiPropertyOptional({
+    description: 'Descuento opcional en BOB (0 <= discountBob <= subtotal del presupuesto)',
+    example: 50,
+    minimum: 0,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ allowNaN: false, allowInfinity: false, maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(9999999999.99)
+  discountBob?: number;
+
+  @ApiPropertyOptional({
+    description: 'Si es true crea el presupuesto en estado BORRADOR; por defecto APROBADO',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  asDraft?: boolean;
 }
 
 export class OdontogramToothEntryViewDto {
