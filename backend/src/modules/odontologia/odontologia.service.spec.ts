@@ -5,6 +5,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import {
+  BudgetStatus,
   DentitionType,
   Role,
   ToothSurface,
@@ -13,6 +14,8 @@ import {
 } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { AuditoriaService } from '../auditoria/auditoria.module';
+import { CajaService } from '../caja/caja.module';
+import { BudgetResponseDto, CreateBudgetDto } from '../caja/dto/caja.dto';
 import { PacientesService } from '../pacientes/pacientes.module';
 import {
   DENTAL_CONDITIONS,
@@ -226,6 +229,7 @@ describe('OdontologiaService (Fase 6 — Odontograma FDI append-only, observaci�
   let repo: InMemoryOdontologiaRepository;
   let pacientesMock: { requireActive: jest.Mock };
   let auditMock: { registrarAccesoClinico: jest.Mock; registrarEvento: jest.Mock };
+  let cajaMock: { createBudget: jest.Mock };
   let service: OdontologiaService;
 
   beforeAll(() => {
@@ -249,11 +253,58 @@ describe('OdontologiaService (Fase 6 — Odontograma FDI append-only, observaci�
       registrarAccesoClinico: jest.fn().mockResolvedValue(undefined),
       registrarEvento: jest.fn().mockResolvedValue(undefined),
     };
+    cajaMock = {
+      createBudget: jest.fn().mockImplementation(
+        async (
+          actor: OdontologiaActor,
+          dto: CreateBudgetDto,
+        ): Promise<BudgetResponseDto> => {
+          const now = new Date();
+          const budgetId = randomUUID();
+          const subtotalCentavos = dto.items.reduce(
+            (acc, item) => acc + Math.round(item.unitPriceBob * 100) * item.quantity,
+            0,
+          );
+          const discountCentavos = Math.round((dto.discountBob ?? 0) * 100);
+          const totalCentavos = subtotalCentavos - discountCentavos;
+          const fmt = (c: number) => `${Math.floor(c / 100)}.${String(c % 100).padStart(2, '0')}`;
+          return {
+            id: budgetId,
+            patientId: dto.patientId,
+            treatmentPlanId: dto.treatmentPlanId ?? null,
+            status: dto.asDraft ? BudgetStatus.BORRADOR : BudgetStatus.APROBADO,
+            currency: 'BOB',
+            subtotalBob: fmt(subtotalCentavos),
+            discountBob: fmt(discountCentavos),
+            totalBob: fmt(totalCentavos),
+            paidTotalBob: '0.00',
+            balanceBob: fmt(totalCentavos),
+            createdById: actor.id,
+            createdAt: now,
+            updatedAt: now,
+            items: dto.items.map((item) => {
+              const unit = Math.round(item.unitPriceBob * 100);
+              return {
+                id: randomUUID(),
+                budgetId,
+                treatmentPlanItemId: item.treatmentPlanItemId ?? null,
+                description: item.description,
+                quantity: item.quantity,
+                unitPriceBob: fmt(unit),
+                totalBob: fmt(unit * item.quantity),
+              };
+            }),
+            payments: [],
+          };
+        },
+      ),
+    };
 
     service = new OdontologiaService(
       repo as unknown as OdontologiaRepository,
       pacientesMock as unknown as PacientesService,
       auditMock as unknown as AuditoriaService,
+      cajaMock as unknown as CajaService,
     );
   });
 
@@ -648,6 +699,192 @@ describe('OdontologiaService (Fase 6 — Odontograma FDI append-only, observaci�
       await expect(
         service.getTreatmentPlanSummary('20000000-0000-4000-8000-000000000999'),
       ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('Integración odontologia -> caja: generateBudgetFromTreatmentPlan (RF-20 / CU-05)', () => {
+    it('genera presupuesto en BOB vía CajaService con ítems elegibles (PROPUESTO/EN_PROCESO) y registra auditoría', async () => {
+      const plan = await service.createTreatmentPlan(dentistActor, patientId, {
+        title: 'Plan endodoncia y rehabilitación ficticio',
+        items: [
+          {
+            toothCode: '16',
+            surface: ToothSurface.OCLUSAL_INCISAL,
+            procedureName: 'Restauración con resina compuesta',
+            estimatedPriceBob: 180.5,
+          },
+          {
+            toothCode: '21',
+            surface: ToothSurface.PIEZA_COMPLETA,
+            procedureName: 'Endodoncia unirradicular',
+            estimatedPriceBob: 450,
+          },
+          {
+            toothCode: '36',
+            procedureName: 'Extracción simple',
+            estimatedPriceBob: 120,
+          },
+          {
+            procedureName: 'Profilaxis general',
+            estimatedPriceBob: 90,
+          },
+        ],
+      });
+
+      // Item 1 -> EN_PROCESO, Item 2 -> CANCELADO, Item 3 -> COMPLETADO, Item 0 queda PROPUESTO
+      await service.updateTreatmentPlanItemStatus(dentistActor, plan.id, plan.items[1].id, {
+        status: TreatmentPlanItemStatus.EN_PROCESO,
+      });
+      await service.updateTreatmentPlanItemStatus(dentistActor, plan.id, plan.items[2].id, {
+        status: TreatmentPlanItemStatus.CANCELADO,
+      });
+      await service.updateTreatmentPlanItemStatus(dentistActor, plan.id, plan.items[3].id, {
+        status: TreatmentPlanItemStatus.COMPLETADO,
+      });
+
+      const budget = await service.generateBudgetFromTreatmentPlan(
+        dentistActor,
+        plan.id,
+        { discountBob: 30.5, asDraft: false },
+        { ipAddress: '127.0.0.1', userAgent: 'JestUnit/1.0' },
+      );
+
+      expect(cajaMock.createBudget).toHaveBeenCalledTimes(1);
+      expect(cajaMock.createBudget).toHaveBeenCalledWith(
+        dentistActor,
+        {
+          patientId,
+          treatmentPlanId: plan.id,
+          discountBob: 30.5,
+          asDraft: false,
+          items: [
+            {
+              treatmentPlanItemId: plan.items[0].id,
+              description: 'Restauración con resina compuesta (Pieza 16 - OCLUSAL_INCISAL)',
+              quantity: 1,
+              unitPriceBob: 180.5,
+            },
+            {
+              treatmentPlanItemId: plan.items[1].id,
+              description: 'Endodoncia unirradicular (Pieza 21 - PIEZA_COMPLETA)',
+              quantity: 1,
+              unitPriceBob: 450,
+            },
+          ],
+        },
+        { ipAddress: '127.0.0.1', userAgent: 'JestUnit/1.0' },
+      );
+
+      expect(budget.treatmentPlanId).toBe(plan.id);
+      expect(budget.subtotalBob).toBe('630.50');
+      expect(budget.discountBob).toBe('30.50');
+      expect(budget.totalBob).toBe('600.00');
+      expect(budget.status).toBe(BudgetStatus.APROBADO);
+
+      expect(auditMock.registrarEvento).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'TREATMENT_PLAN_BUDGET_GENERATED',
+          module: 'odontologia',
+          resourceType: 'TREATMENT_PLAN',
+          resourceId: plan.id,
+          patientId,
+          actor: dentistActor,
+          metadata: expect.objectContaining({
+            budgetId: budget.id,
+            itemCount: 2,
+          }),
+        }),
+      );
+    });
+
+    it('permite seleccionar subconjunto de itemIds (incluyendo asDraft) y rechaza ítems ajenos, cancelados o duplicados', async () => {
+      const plan = await service.createTreatmentPlan(adminActor, patientId, {
+        title: 'Plan selectivo ficticio',
+        items: [
+          {
+            toothCode: '11',
+            procedureName: 'Carilla estética',
+            estimatedPriceBob: 600,
+          },
+          {
+            toothCode: '12',
+            procedureName: 'Sellante preventivo',
+            estimatedPriceBob: 110,
+          },
+        ],
+      });
+
+      await service.updateTreatmentPlanItemStatus(adminActor, plan.id, plan.items[1].id, {
+        status: TreatmentPlanItemStatus.CANCELADO,
+      });
+
+      const draftBudget = await service.generateBudgetFromTreatmentPlan(adminActor, plan.id, {
+        itemIds: [plan.items[0].id],
+        asDraft: true,
+      });
+
+      expect(draftBudget.status).toBe(BudgetStatus.BORRADOR);
+      expect(draftBudget.items).toHaveLength(1);
+      expect(draftBudget.items[0].treatmentPlanItemId).toBe(plan.items[0].id);
+
+      // Ítem CANCELADO => 400
+      await expect(
+        service.generateBudgetFromTreatmentPlan(adminActor, plan.id, {
+          itemIds: [plan.items[1].id],
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // Ítem ajeno al plan => 400
+      await expect(
+        service.generateBudgetFromTreatmentPlan(adminActor, plan.id, {
+          itemIds: ['20000000-0000-4000-8000-000000000888'],
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // Duplicado => 400
+      await expect(
+        service.generateBudgetFromTreatmentPlan(adminActor, plan.id, {
+          itemIds: [plan.items[0].id, plan.items[0].id],
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // Plan sin ítems elegibles => 400
+      await service.updateTreatmentPlanItemStatus(adminActor, plan.id, plan.items[0].id, {
+        status: TreatmentPlanItemStatus.COMPLETADO,
+      });
+      await expect(service.generateBudgetFromTreatmentPlan(adminActor, plan.id, {})).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('valida planId UUID, 404 para plan inexistente y bloquea roles MEDICO y RECEPCION con 403', async () => {
+      await expect(
+        service.generateBudgetFromTreatmentPlan(dentistActor, 'no-es-uuid', {}),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.generateBudgetFromTreatmentPlan(
+          dentistActor,
+          '20000000-0000-4000-8000-000000000999',
+          {},
+        ),
+      ).rejects.toThrow(NotFoundException);
+
+      await expect(
+        service.generateBudgetFromTreatmentPlan(
+          doctorActor,
+          '20000000-0000-4000-8000-000000000999',
+          {},
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.generateBudgetFromTreatmentPlan(
+          receptionActor,
+          '20000000-0000-4000-8000-000000000999',
+          {},
+        ),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 });

@@ -23,12 +23,15 @@ import {
 } from '../../platform/auth/permissions';
 import { AuditoriaService } from '../auditoria/auditoria.module';
 import { AuditRequestContext } from '../auditoria/auditoria.service';
+import { CajaService } from '../caja/caja.module';
+import { BudgetResponseDto } from '../caja/dto/caja.dto';
 import { PacientesService } from '../pacientes/pacientes.module';
 import {
   CreateObservationLinkDto,
   CreateOdontogramVersionDto,
   CreateTreatmentPlanDto,
   EndUserObservationResponseDto,
+  GenerateBudgetFromPlanDto,
   ObservationLinkResponseDto,
   OdontogramCurrentResponseDto,
   OdontogramToothEntryViewDto,
@@ -246,6 +249,7 @@ export class OdontologiaService {
     private readonly repository: OdontologiaRepository,
     private readonly pacientes: PacientesService,
     private readonly audit: AuditoriaService,
+    private readonly cajaService: CajaService,
   ) {}
 
   getCatalog() {
@@ -781,6 +785,121 @@ export class OdontologiaService {
       createdAt: plan.createdAt,
       updatedAt: plan.updatedAt,
     };
+  }
+
+  /**
+   * Genera un presupuesto en Caja (`CajaService.createBudget`) a partir de los ítems
+   * elegibles de un plan de tratamiento odontológico (RF-20 / CU-05).
+   */
+  async generateBudgetFromTreatmentPlan(
+    actor: OdontologiaActor,
+    planId: string,
+    dto: GenerateBudgetFromPlanDto = {},
+    context?: AuditRequestContext,
+  ): Promise<BudgetResponseDto> {
+    this.assertTreatmentPlanWrite(actor);
+    this.assertPermission(actor, Permission.CAJA_WRITE);
+
+    if (!isUUID(planId)) {
+      throw new BadRequestException('planId debe ser un UUID válido');
+    }
+
+    const plan = await this.repository.findTreatmentPlanById(planId);
+    if (!plan) {
+      throw new NotFoundException('Plan de tratamiento no encontrado');
+    }
+
+    let selectedItems: TreatmentPlanItemRecord[];
+    if (dto?.itemIds !== undefined) {
+      if (!Array.isArray(dto.itemIds) || dto.itemIds.length === 0) {
+        throw new BadRequestException('itemIds debe contener al menos un UUID válido');
+      }
+
+      const itemsById = new Map(plan.items.map((item) => [item.id, item]));
+      const seenIds = new Set<string>();
+      selectedItems = [];
+
+      for (const itemId of dto.itemIds) {
+        if (typeof itemId !== 'string' || !isUUID(itemId)) {
+          throw new BadRequestException('Todos los itemIds deben ser UUID válidos');
+        }
+        if (seenIds.has(itemId)) {
+          throw new BadRequestException('itemIds no debe contener identificadores duplicados');
+        }
+        seenIds.add(itemId);
+
+        const item = itemsById.get(itemId);
+        if (!item) {
+          throw new BadRequestException(
+            `El ítem ${itemId} no pertenece al plan de tratamiento indicado`,
+          );
+        }
+        if (item.status === TreatmentPlanItemStatus.CANCELADO) {
+          throw new BadRequestException(
+            `El ítem ${itemId} está CANCELADO y no puede incluirse en un presupuesto`,
+          );
+        }
+        selectedItems.push(item);
+      }
+    } else {
+      selectedItems = plan.items.filter(
+        (item) =>
+          item.status === TreatmentPlanItemStatus.PROPUESTO ||
+          item.status === TreatmentPlanItemStatus.EN_PROCESO,
+      );
+    }
+
+    if (selectedItems.length === 0) {
+      throw new BadRequestException(
+        'El plan de tratamiento no tiene ítems elegibles para generar un presupuesto',
+      );
+    }
+
+    const budget = await this.cajaService.createBudget(
+      actor,
+      {
+        patientId: plan.patientId,
+        treatmentPlanId: plan.id,
+        discountBob: dto?.discountBob,
+        asDraft: dto?.asDraft,
+        items: selectedItems.map((item) => {
+          const centavos = parseBobToCentavos(item.estimatedPriceBob);
+          const locationSuffix = item.toothCode
+            ? item.surface
+              ? ` (Pieza ${item.toothCode} - ${item.surface})`
+              : ` (Pieza ${item.toothCode})`
+            : '';
+          const description = `${item.procedureName}${locationSuffix}`.slice(0, 250);
+          return {
+            treatmentPlanItemId: item.id,
+            description,
+            quantity: 1,
+            unitPriceBob: Number(formatCentavosToBob(centavos)),
+          };
+        }),
+      },
+      context,
+    );
+
+    await this.audit.registrarEvento({
+      action: 'TREATMENT_PLAN_BUDGET_GENERATED',
+      module: 'odontologia',
+      resourceType: 'TREATMENT_PLAN',
+      resourceId: plan.id,
+      patientId: plan.patientId,
+      actor,
+      context,
+      metadata: {
+        budgetId: budget.id,
+        itemCount: selectedItems.length,
+        itemIds: selectedItems.map((item) => item.id),
+        discountBob: budget.discountBob,
+        totalBob: budget.totalBob,
+        status: budget.status,
+      },
+    });
+
+    return budget;
   }
 
   signObservationToken(payload: ObservationTokenPayload): string {
