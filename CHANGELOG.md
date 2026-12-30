@@ -2,6 +2,21 @@
 
 Todos los cambios notables del proyecto se registran siguiendo **Semantic Versioning** y **GitFlow**.
 
+## [1.1.0] — Consolidación Backend-First y README Operativo
+
+### Hitos integrados en `develop` (tags por fase)
+- **`v1.1.0-b1`** (`feature/b1-readme-ejecucion`):
+  - Guía operativa completa en `README.md` (levantamiento con Docker Compose, desarrollo local con hot-reload, pruebas unitarias/integración/E2E/carga, backups cifrados, URLs en `:8080` y hoja de ruta Backend-First `v1.1.0` → `v1.2.0`).
+  - Registro formal de la excepción quirúrgica aprobada Backend-First `v1.1.0` en `AGENTS.md` manteniendo congelados el odontograma y el resto de módulos de `v1.0`.
+- **`v1.1.0-b2`** (`feature/b2-backend-contratos`):
+  - Integración `odontologia → caja` (`RF-20`) vía `POST /api/v1/odontologia/planes/:planId/presupuesto`, consumiendo exclusivamente el `CajaService` público sin alterar el odontograma ni violar fronteras modulares (`54` rutas totales en OpenAPI).
+  - Contratos OpenAPI `@ApiBody` en `auth-usuarios` y `agenda` para documentación interactiva completa en Swagger (`/api/v1/docs` y `/api/v1/docs-json`).
+  - Pruebas unitarias y HTTP de `odontologia` ampliadas (**19/19 suites, 112/112 tests PASS**).
+- **`v1.1.0-b3`** (`feature/b3-postgres-integration`):
+  - Seed ficticio de desarrollo 100% idempotente (`backend/prisma/seed.ts`, `npm run db:seed:dev`) con guardia de seguridad en producción (`NODE_ENV=production` requiere `ALLOW_DEV_SEED=true`).
+  - Suite de integración real sobre PostgreSQL 16 (`backend/test/clinical-caja-invariants.integration.spec.ts`) validando los 8 módulos, el flujo plan→presupuesto→pago→cierre de caja y el bloqueo SQL `UPDATE`/`DELETE` en las 6 tablas *append-only*.
+  - Etapa 3 (`integration-postgres`) de `.github/workflows/ci-cd.yml` actualizada para ejecutar ambas suites de integración PostgreSQL (`2/2 suites, 6/6 tests PASS`).
+
 ## [1.0.2] — Hotfix OCI Tag GHCR (GitHub Actions)
 
 - **`hotfix/v1.0.2`**:
